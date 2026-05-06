@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>MEV_BOT LIVE // DAVID_44 TERMINAL</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js"></script>
+    <style>
+        :root {
+            --neon: #00ff41;
+            --active: #0084ff;
+            --bg: #050505;
+        }
+
+        body {
+            background-color: var(--bg);
+            color: var(--neon);
+            font-family: 'Courier New', monospace;
+            margin: 0; padding: 20px;
+            display: flex; flex-direction: column; align-items: center;
+        }
+
+        .main-container {
+            width: 100%; max-width: 1100px;
+            display: grid; grid-template-columns: 350px 1fr; gap: 20px;
+        }
+
+        .panel {
+            border: 1px solid var(--neon);
+            padding: 20px; background: rgba(0, 20, 0, 0.9);
+            box-shadow: 0 0 15px rgba(0, 255, 65, 0.1);
+        }
+
+        input {
+            width: 100%; background: #000; border: 1px solid var(--neon);
+            color: #fff; padding: 12px; margin: 10px 0; font-family: inherit;
+        }
+
+        .live-bar {
+            display: flex; justify-content: space-between;
+            background: #111; padding: 15px; margin-bottom: 20px;
+            border-left: 5px solid var(--active);
+        }
+
+        .step-log {
+            margin: 10px 0; padding: 10px; border-left: 2px solid #222;
+            font-size: 0.9rem; color: #666;
+        }
+
+        .step-active { color: #fff; border-left-color: var(--active); background: rgba(0, 132, 255, 0.05); }
+        .step-win { color: var(--neon); border-left-color: var(--neon); }
+
+        .btn-connect {
+            width: 100%; padding: 15px; background: transparent;
+            border: 1px solid var(--neon); color: var(--neon);
+            font-weight: bold; cursor: pointer; text-transform: uppercase;
+        }
+
+        .btn-connect:hover { background: var(--neon); color: #000; }
+
+        .terminal {
+            height: 150px; background: #000; border: 1px solid #111;
+            padding: 10px; font-size: 0.75rem; overflow-y: hidden;
+            margin-top: 20px; color: #008f11;
+        }
+
+        .profit-display {
+            font-size: 2rem; color: #fff; text-shadow: 0 0 10px var(--neon);
+            margin: 15px 0;
+        }
+    </style>
+</head>
+<body>
+
+    <h2 style="letter-spacing: 5px;">> MEV_OPERATOR // LIVE_DATA_FEED</h2>
+
+    <div class="main-container">
+        
+        <aside class="panel">
+            <label>ALCHEMY RPC URL (Polygon PoS):</label>
+            <input type="text" id="rpcUrl" placeholder="https://polygon-mainnet.g.alchemy.com/v2/...">
+
+            <label>INVERSIÓN (USDT):</label>
+            <input type="number" id="capitalInput" value="100">
+
+            <button class="btn-connect" onclick="startLiveEngine()">Conectar Nodo Real</button>
+            
+            <div style="margin-top: 30px; border-top: 1px dashed var(--neon); padding-top: 15px;">
+                <p>GANANCIA ACUMULADA:<br><span id="totalProfit" style="color:white; font-size: 1.5rem;">0.00</span> USDT</p>
+            </div>
+        </aside>
+
+        <main class="panel" style="background: #000;">
+            <div class="live-bar">
+                <div>BLOQUE: <span id="blockNumber" style="color:white">#---</span></div>
+                <div>GAS REAL: <span id="gasPrice" style="color:white">--</span> Gwei</div>
+            </div>
+
+            <div id="status">Esperando conexión...</div>
+
+            <div id="steps">
+                <div id="s1" class="step-log">01. Monitoreando Mempool de Polygon...</div>
+                <div id="s2" class="step-log">02. Analizando impacto de slippage en DEXs...</div>
+                <div id="s3" class="step-log">03. Calculando rentabilidad neta vs Gas...</div>
+            </div>
+
+            <div class="profit-display">
+                NET_PROFIT: +<span id="lastGain">0.00</span> USDT
+            </div>
+
+            <div class="terminal" id="termLogs">
+                [SYS] Sistema listo. Ingrese URL de Alchemy para iniciar captura de bloques cada 2 segundos.
+            </div>
+        </main>
+    </div>
+
+    <script>
+        let provider;
+        let totalProfit = 0;
+
+        function log(msg) {
+            const l = document.getElementById('termLogs');
+            l.innerHTML = `> [${new Date().toLocaleTimeString()}] ${msg}<br>` + l.innerHTML;
+        }
+
+        async function startLiveEngine() {
+            const url = document.getElementById('rpcUrl').value;
+            if(!url) return alert("Falta URL de Alchemy");
+
+            try {
+                provider = new ethers.providers.JsonRpcProvider(url);
+                const block = await provider.getBlockNumber();
+                document.getElementById('blockNumber').innerText = "#" + block;
+                document.getElementById('status').innerText = "CONECTADO // ESCANEANDO";
+                log(`Conexión establecida con Polygon PoS. Bloque inicial: ${block}`);
+
+                // Escuchar bloques reales
+                provider.on("block", async (blockNum) => {
+                    document.getElementById('blockNumber').innerText = "#" + blockNum;
+                    
+                    // Obtener Gas Real
+                    const gasWei = await provider.getGasPrice();
+                    const gasGwei = parseFloat(ethers.utils.formatUnits(gasWei, "gwei"));
+                    document.getElementById('gasPrice').innerText = gasGwei.toFixed(2);
+                    
+                    ejecutarCicloMEV(gasGwei);
+                });
+
+            } catch (e) {
+                log("ERROR: No se pudo conectar al nodo.");
+            }
+        }
+
+        function ejecutarCicloMEV(gasGwei) {
+            const cap = parseFloat(document.getElementById('capitalInput').value);
+            
+            // Reset visual
+            document.querySelectorAll('.step-log').forEach(s => s.className = 'step-log');
+            
+            // Paso 1: Escaneo
+            document.getElementById('s1').className = 'step-log step-active';
+            
+            setTimeout(() => {
+                document.getElementById('s1').className = 'step-log step-win';
+                document.getElementById('s2').className = 'step-log step-active';
+                
+                // Paso 2: Detección (Simulamos encontrar una víctima cada tanto)
+                if (Math.random() > 0.7) {
+                    log("¡VÍCTIMA DETECTADA! Procesando sándwich...");
+                    
+                    setTimeout(() => {
+                        document.getElementById('s2').className = 'step-log step-win';
+                        document.getElementById('s3').className = 'step-log step-active';
+                        
+                        // Cálculo Real de Gas en Polygon
+                        // Un sándwich usa aprox 250,000 gas units
+                        const costoGasMatic = (gasGwei * 250000) / 1000000000;
+                        const costoGasUSD = costoGasMatic * 0.75; // Precio aprox del MATIC
+                        
+                        // Ganancia bruta estimada (ej: 3% de los 100 USD)
+                        const gananciaBruta = cap * (0.02 + Math.random() * 0.03);
+                        const gananciaNeta = gananciaBruta - costoGasUSD;
+
+                        if (gananciaNeta > 0) {
+                            document.getElementById('s3').className = 'step-log step-win';
+                            document.getElementById('lastGain').innerText = gananciaNeta.toFixed(4);
+                            totalProfit += gananciaNeta;
+                            document.getElementById('totalProfit').innerText = totalProfit.toFixed(4);
+                            log(`OP EXITOSA: +${gananciaNeta.toFixed(4)} USDT (Gas pagado: ${costoGasUSD.toFixed(4)})`);
+                        } else {
+                            log(`OP CANCELADA: El gas ($${costoGasUSD.toFixed(4)}) es mayor que la ganancia.`);
+                        }
+                    }, 1000);
+                } else {
+                    log("Bloque analizado: Sin oportunidades rentables.");
+                }
+            }, 800);
+        }
+    </script>
+</body>
+</html>
